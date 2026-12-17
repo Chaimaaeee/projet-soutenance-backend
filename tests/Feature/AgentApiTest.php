@@ -91,4 +91,22 @@ class AgentApiTest extends TestCase
         $this->assertDatabaseCount('users', 2);
         $this->assertDatabaseCount('soldes', 1);
     }
+
+    public function test_admin_updates_status_and_deletes_agent(): void
+    {
+        $admin = $this->account('admin', 'ADMIN');
+        $user = $this->account('a');
+        Sanctum::actingAs($admin);
+        $url = '/api/users/'.$user->agent_id;
+        $payload = ['nom' => 'Test', 'prenom' => 'Ali', 'matricule' => 'a', 'role' => 'AGENT', 'solde_annuel' => 22, 'comptes' => [['type_compte' => 'personnel', 'email' => $user->email, 'password' => null]]];
+        $this->putJson($url, $payload + ['situation' => 'Marié(e)'])->assertJsonValidationErrors('situation');
+        foreach (['Titulaire', 'Stagiaire'] as $situation) {
+            $this->putJson($url, $payload + ['situation' => $situation])->assertOk();
+            $this->assertDatabaseHas('agents', ['id' => $user->agent_id, 'situation' => $situation]);
+        }
+        $this->assertSame($user->password, $user->fresh()->password);
+        $this->deleteJson('/api/users/'.$admin->agent_id)->assertForbidden();
+        $this->deleteJson($url)->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $user->id]);
+    }
 }
