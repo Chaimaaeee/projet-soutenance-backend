@@ -19,9 +19,9 @@ class ValidationController extends Controller
         $user = $request->user();
 
         if (
-            !$user ||
+            ! $user ||
             $user->type_compte !== 'gestion' ||
-            !in_array($user->role, [
+            ! in_array($user->role, [
                 'CHEF_SERVICE',
                 'CHEF_DIVISION',
                 'DIRECTEUR',
@@ -29,14 +29,14 @@ class ValidationController extends Controller
         ) {
             return response()->json([
                 'success' => false,
-                'message' => 'Vous n êtes pas autorisé à effectuer cette validation.'
+                'message' => 'Vous n êtes pas autorisé à effectuer cette validation.',
             ], 403);
         }
 
-        if (!$user->agent) {
+        if (! $user->agent) {
             return response()->json([
                 'success' => false,
-                'message' => 'Aucun agent associé à ce compte.'
+                'message' => 'Aucun agent associé à ce compte.',
             ], 404);
         }
 
@@ -102,8 +102,8 @@ class ValidationController extends Controller
 
         $demandes = Demande::with([
             'agent.service',
-            'agent.division',
-            'conge',
+            'agent.division', 'agent.solde',
+            'conge.remplacant:id,nom,prenom',
             'mission.vehicule',
             'piecesJointes',
             'validations.responsable.agent',
@@ -148,7 +148,7 @@ class ValidationController extends Controller
                 ->lockForUpdate()
                 ->find($id);
 
-            if (!$demande) {
+            if (! $demande) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Demande introuvable.',
@@ -178,7 +178,7 @@ class ValidationController extends Controller
             $prochainAgentId = $agentResponsable->responsable_id;
 
             // Si aucun supérieur n'existe, la validation est finale.
-            $validationFinale = !$prochainAgentId;
+            $validationFinale = ! $prochainAgentId;
 
             // Vérifier le solde avant la validation finale d'un congé.
             $solde = null;
@@ -188,7 +188,7 @@ class ValidationController extends Controller
                     ->lockForUpdate()
                     ->first();
 
-                if (!$solde) {
+                if (! $solde) {
                     return response()->json([
                         'success' => false,
                         'message' => 'Aucun solde de congé n est configuré pour cet agent.',
@@ -206,16 +206,7 @@ class ValidationController extends Controller
                 }
             }
 
-            // Enregistrer la décision du responsable.
-            Validation::create([
-                'demande_id' => $demande->id,
-                'responsable_id' => $request->user()->id,
-                'decision' => 'validee',
-                'commentaire' => $request->commentaire,
-                'date_decision' => now(),
-            ]);
-
-            if (!$validationFinale) {
+            if (! $validationFinale) {
 
                 // Chercher le compte de gestion du responsable suivant.
                 $prochainResponsable = User::where(
@@ -230,13 +221,25 @@ class ValidationController extends Controller
                     ])
                     ->first();
 
-                if (!$prochainResponsable) {
+                if (! $prochainResponsable) {
                     return response()->json([
                         'success' => false,
                         'message' => 'Le compte de gestion du responsable suivant est introuvable.',
                     ], 422);
                 }
 
+            }
+
+            // Enregistrer la décision du responsable.
+            Validation::create([
+                'demande_id' => $demande->id,
+                'responsable_id' => $request->user()->id,
+                'decision' => 'validee',
+                'commentaire' => $request->commentaire,
+                'date_decision' => now(),
+            ]);
+
+            if (! $validationFinale) {
                 $this->notifier(
                     $prochainResponsable->id,
                     $demande->id,
@@ -247,7 +250,7 @@ class ValidationController extends Controller
                     'success' => true,
                     'message' => 'Demande acceptée et transmise au responsable suivant.',
                     'data' => $demande->fresh([
-                        'validations.responsable.agent'
+                        'validations.responsable.agent',
                     ]),
                 ], 200);
             }
@@ -328,7 +331,7 @@ class ValidationController extends Controller
                 ->lockForUpdate()
                 ->find($id);
 
-            if (!$demande) {
+            if (! $demande) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Demande introuvable.',
@@ -368,7 +371,7 @@ class ValidationController extends Controller
             // Informer le demandeur.
             $this->notifierDemandeur(
                 $demande,
-                'Votre demande a été refusée. Motif : ' .
+                'Votre demande a été refusée. Motif : '.
                 $validated['commentaire']
             );
 
