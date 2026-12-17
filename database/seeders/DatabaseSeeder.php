@@ -15,11 +15,12 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+        if (! app()->environment(['local', 'testing']) || User::where('email', 'test@example.com')->exists()) {
+            return;
+        }
+        $manager = User::factory()->create(['role' => 'CHEF_SERVICE', 'type_compte' => 'gestion']);
+        $user = User::factory()->create(['email' => 'test@example.com']);
+        $user->agent->update(['responsable_id' => $manager->agent_id]);
+        $user->agent->solde()->create(['solde_disponible' => 22, 'solde_annuel' => 22]);
     }
 }

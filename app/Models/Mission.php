@@ -23,8 +23,8 @@ class Mission extends Model
     protected function casts(): array
     {
         return [
-            'date_aller' => 'date',
-            'date_retour' => 'date',
+            'date_aller' => 'date:Y-m-d',
+            'date_retour' => 'date:Y-m-d',
         ];
     }
 
