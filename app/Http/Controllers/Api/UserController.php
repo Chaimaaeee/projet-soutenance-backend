@@ -41,6 +41,7 @@ class UserController extends Controller
             'agent.division',
             'agent.service',
             'agent.solde',
+            'agent.responsable',
         ])->get();
 
         return response()->json([
@@ -177,6 +178,8 @@ class UserController extends Controller
             'service_id' => ['nullable', 'exists:services,id'],
 
             'telephone' => ['nullable', 'string', 'max:20'],
+            'adresse' => ['nullable', 'string', 'max:255'],
+            'direction' => ['nullable', 'string', 'max:255'],
             'situation' => ['nullable', Rule::in(['Titulaire', 'Stagiaire'])],
 
             'responsable_id' => [
@@ -279,6 +282,8 @@ class UserController extends Controller
                 'nom' => $validated['nom'],
                 'prenom' => $validated['prenom'],
                 'telephone' => $validated['telephone'] ?? null,
+                'adresse' => $validated['adresse'] ?? null,
+                'direction' => $validated['direction'] ?? null,
                 'situation' => $validated['situation'] ?? null,
                 'division_id' => $validated['division_id'] ?? null,
                 'service_id' => $validated['service_id'] ?? null,
@@ -368,6 +373,8 @@ class UserController extends Controller
             ],
 
             'telephone' => ['nullable', 'string', 'max:20'],
+            'adresse' => ['nullable', 'string', 'max:255'],
+            'direction' => ['nullable', 'string', 'max:255'],
             'situation' => ['nullable', Rule::in(['Titulaire', 'Stagiaire'])],
 
             'responsable_id' => [
@@ -493,6 +500,8 @@ class UserController extends Controller
                 'nom' => $validated['nom'],
                 'prenom' => $validated['prenom'],
                 'telephone' => $validated['telephone'] ?? null,
+                'adresse' => array_key_exists('adresse', $validated) ? $validated['adresse'] : $agent->adresse,
+                'direction' => array_key_exists('direction', $validated) ? $validated['direction'] : $agent->direction,
                 'situation' => $validated['situation'] ?? null,
                 'division_id' => $validated['division_id'] ?? null,
                 'service_id' => $validated['service_id'] ?? null,

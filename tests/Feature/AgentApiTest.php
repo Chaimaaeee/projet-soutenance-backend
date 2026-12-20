@@ -47,6 +47,8 @@ class AgentApiTest extends TestCase
         $this->getJson('/api/notifications/non-lues')->assertJsonCount(1, 'data');
         $manager->agent->update(['responsable_id' => null]);
         $this->postJson("/api/validations/$id/accepter")->assertOk();
+        $this->getJson('/api/validations/demandes')->assertJsonPath('data.0.statut_responsable', 'validee');
+        $this->assertDatabaseHas('notifications', ['destinataire_id' => $manager->id, 'demande_id' => $id, 'type' => 'validation']);
         $this->assertDatabaseHas('soldes', ['agent_id' => $user->agent_id, 'solde_disponible' => 7]);
         $this->postJson("/api/validations/$id/accepter")->assertUnprocessable();
         $this->assertDatabaseCount('validations', 1);
@@ -98,15 +100,99 @@ class AgentApiTest extends TestCase
         $user = $this->account('a');
         Sanctum::actingAs($admin);
         $url = '/api/users/'.$user->agent_id;
-        $payload = ['nom' => 'Test', 'prenom' => 'Ali', 'matricule' => 'a', 'role' => 'AGENT', 'solde_annuel' => 22, 'comptes' => [['type_compte' => 'personnel', 'email' => $user->email, 'password' => null]]];
+        $payload = ['nom' => 'Test', 'prenom' => 'Ali', 'matricule' => 'a', 'role' => 'AGENT', 'solde_annuel' => 22, 'adresse' => 'Nador', 'direction' => 'Direction régionale', 'comptes' => [['type_compte' => 'personnel', 'email' => $user->email, 'password' => null]]];
         $this->putJson($url, $payload + ['situation' => 'Marié(e)'])->assertJsonValidationErrors('situation');
         foreach (['Titulaire', 'Stagiaire'] as $situation) {
             $this->putJson($url, $payload + ['situation' => $situation])->assertOk();
-            $this->assertDatabaseHas('agents', ['id' => $user->agent_id, 'situation' => $situation]);
+            $this->assertDatabaseHas('agents', ['id' => $user->agent_id, 'situation' => $situation, 'adresse' => 'Nador', 'direction' => 'Direction régionale']);
         }
         $this->assertSame($user->password, $user->fresh()->password);
         $this->deleteJson('/api/users/'.$admin->agent_id)->assertForbidden();
         $this->deleteJson($url)->assertOk();
         $this->assertDatabaseMissing('users', ['id' => $user->id]);
+    }
+
+    public function test_hierarchical_history_and_refusal_notifications(): void
+    {
+        $agent = $this->account('agent');
+        $manager = $this->account('chef', 'CHEF_SERVICE');
+        $director = $this->account('directeur', 'DIRECTEUR');
+        $agent->agent->update(['responsable_id' => $manager->agent_id]);
+        $manager->agent->update(['responsable_id' => $director->agent_id]);
+
+        Sanctum::actingAs($agent);
+        $id = $this->postJson('/api/demandes/mission', [
+            'objet_mission' => 'Visite', 'ville_depart' => 'Nador',
+            'ville_destination' => 'Rabat', 'date_aller' => '2027-01-05',
+            'type_transport' => 'Transport public',
+        ])->assertCreated()->json('data.id');
+
+        Sanctum::actingAs($manager);
+        $this->postJson("/api/validations/$id/accepter")->assertOk();
+        $this->getJson('/api/validations/demandes')
+            ->assertJsonPath('data.0.statut_responsable', 'validee')
+            ->assertJsonPath('data.0.statut_effectif', 'en_attente');
+        $this->assertDatabaseHas('notifications', ['destinataire_id' => $manager->id, 'demande_id' => $id, 'type' => 'validation']);
+        $this->assertDatabaseHas('notifications', ['destinataire_id' => $agent->id, 'demande_id' => $id, 'type' => 'validation']);
+
+        Sanctum::actingAs($director);
+        $this->postJson("/api/validations/$id/refuser", ['commentaire' => ' '])->assertUnprocessable();
+        $this->postJson("/api/validations/$id/refuser", ['commentaire' => 'Budget insuffisant'])->assertOk();
+        $this->getJson('/api/validations/demandes')->assertJsonPath('data.0.statut_responsable', 'refusee');
+        $this->assertDatabaseHas('notifications', ['destinataire_id' => $director->id, 'demande_id' => $id, 'type' => 'refus']);
+
+        Sanctum::actingAs($agent);
+        $this->getJson('/api/demandes')->assertJsonPath('data.0.statut_demande', 'refusee')
+            ->assertJsonPath('data.0.motif_refus', 'Budget insuffisant');
+        $this->assertDatabaseHas('notifications', ['destinataire_id' => $agent->id, 'demande_id' => $id, 'type' => 'refus']);
+    }
+
+    public function test_smc_group_week_and_final_refusal(): void
+    {
+        $manager = $this->account('manager', 'CHEF_SERVICE');
+        $smc = $this->account('smc', 'SMC');
+        $ids = [];
+        $agents = [];
+        foreach (['2027-01-05', '2027-01-07', '2027-01-12'] as $i => $day) {
+            $agent = $this->account('agent'.$i);
+            $agents[] = $agent;
+            $agent->agent->update(['responsable_id' => $manager->agent_id]);
+            Sanctum::actingAs($agent);
+            $id = $this->postJson('/api/demandes/mission', [
+                'objet_mission' => 'Visite', 'ville_depart' => 'Nador',
+                'ville_destination' => 'Rabat', 'date_aller' => $day,
+                'date_retour' => $day, 'type_transport' => 'Véhicule de service',
+            ])->assertCreated()->json('data.id');
+            Sanctum::actingAs($manager);
+            $this->postJson("/api/validations/$id/accepter")->assertOk();
+            $ids[] = \App\Models\Mission::where('demande_id', $id)->firstOrFail()->id;
+        }
+
+        Sanctum::actingAs($agents[0]);
+        $this->getJson('/api/demandes')->assertJsonPath('data.0.statut_effectif', 'en_attente');
+        Sanctum::actingAs($smc);
+        $vehicle = $this->postJson('/api/smc/parc', ['matricule' => 'GROUP-1', 'marque' => 'Test', 'statut' => 'disponible'])->assertOk()->json('data.id');
+        $payload = ['vehicule_id' => $vehicle, 'refus' => false, 'aller' => '2027-01-05', 'retour' => '2027-01-12'];
+        $this->postJson('/api/smc/decision', $payload + ['ids' => [$ids[0], $ids[2]]])->assertUnprocessable();
+        $this->assertDatabaseHas('vehicules', ['id' => $vehicle, 'statut' => 'disponible']);
+        $group = $this->postJson('/api/smc/decision', $payload + ['ids' => [$ids[0], $ids[1]]])->assertOk()->json('groupe_id');
+        $this->assertNotNull($group);
+        foreach (array_slice($ids, 0, 2) as $i => $id) {
+            $this->assertDatabaseHas('missions', ['id' => $id, 'groupe_id' => $group, 'statut_affectation' => 'affectee', 'vehicule_id' => $vehicle]);
+            Sanctum::actingAs($agents[$i]);
+            $this->getJson('/api/demandes')->assertJsonPath('data.0.statut_effectif', 'validee');
+            $this->assertDatabaseHas('notifications', ['destinataire_id' => $agents[$i]->id, 'type' => 'validation']);
+        }
+
+        Sanctum::actingAs($smc);
+        $this->postJson('/api/smc/decision', ['ids' => [$ids[2]], 'refus' => true, 'motif' => ' '])->assertUnprocessable();
+        $this->postJson('/api/smc/decision', ['ids' => [$ids[2]], 'refus' => true, 'motif' => 'Pas de véhicule'])->assertOk();
+        $this->getJson('/api/smc/suivi')->assertJsonCount(3, 'data');
+        Sanctum::actingAs($agents[2]);
+        $this->getJson('/api/demandes')->assertJsonPath('data.0.statut_demande', 'refusee')
+            ->assertJsonPath('data.0.motif_refus', 'Pas de véhicule');
+        $this->assertDatabaseHas('notifications', ['destinataire_id' => $agents[2]->id, 'type' => 'refus']);
+        Sanctum::actingAs($this->account('admin', 'ADMIN'));
+        $this->getJson('/api/admin/demandes')->assertJsonFragment(['statut_effectif' => 'refusee']);
     }
 }

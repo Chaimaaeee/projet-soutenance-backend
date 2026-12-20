@@ -34,8 +34,9 @@ class NotificationController extends Controller
             'destinataire_id',
             $request->user()->id
         )
-            ->with('demande')
+            ->with('demande.mission')
             ->latest('date_envoi')
+            ->orderByDesc('id')
             ->get();
 
         return response()->json([
@@ -59,8 +60,9 @@ class NotificationController extends Controller
             $request->user()->id
         )
             ->where('est_lue', false)
-            ->with('demande')
+            ->with('demande.mission')
             ->latest('date_envoi')
+            ->orderByDesc('id')
             ->get();
 
         return response()->json([
