@@ -9,6 +9,25 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Demande extends Model
 {
+    protected $appends = ['statut_effectif'];
+
+    public function getStatutEffectifAttribute(): string
+    {
+        if ($this->statut_demande !== 'validee' || $this->type_demande !== 'mission') {
+            return $this->statut_demande;
+        }
+        $mission = $this->mission;
+        if ($mission?->type_transport !== 'Véhicule de service') {
+            return $this->statut_demande;
+        }
+
+        return match ($mission->statut_affectation) {
+            'affectee' => 'validee',
+            'refusee' => 'refusee',
+            default => 'en_attente',
+        };
+    }
+
     protected $fillable = [
         'agent_id',
         'type_demande',

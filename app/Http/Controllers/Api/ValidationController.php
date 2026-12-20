@@ -63,12 +63,14 @@ class ValidationController extends Controller
     private function notifier(
         int $destinataireId,
         int $demandeId,
-        string $message
+        string $message,
+        string $type = 'nouvelle_demande'
     ): void {
         Notification::create([
             'destinataire_id' => $destinataireId,
             'demande_id' => $demandeId,
             'message' => $message,
+            'type' => $type,
             'est_lue' => false,
         ]);
     }
@@ -76,7 +78,8 @@ class ValidationController extends Controller
     // Notifier le demandeur.
     private function notifierDemandeur(
         Demande $demande,
-        string $message
+        string $message,
+        string $type
     ): void {
         $comptes = User::where('agent_id', $demande->agent_id)
             ->where('type_compte', 'personnel')
@@ -86,7 +89,8 @@ class ValidationController extends Controller
             $this->notifier(
                 $compte->id,
                 $demande->id,
-                $message
+                $message,
+                $type
             );
         }
     }
@@ -108,18 +112,28 @@ class ValidationController extends Controller
             'piecesJointes',
             'validations.responsable.agent',
         ])
-            ->where('statut_demande', 'en_attente')
+            ->where(function ($query) use ($request) {
+                $query->where('statut_demande', 'en_attente')
+                    ->orWhereHas('validations', fn ($q) => $q->where('responsable_id', $request->user()->id));
+            })
             ->latest()
             ->get()
             ->filter(function ($demande) use ($request) {
-                return (int) $this->responsableAttendu($demande)
-                    === (int) $request->user()->agent_id;
+                return $demande->validations->contains('responsable_id', $request->user()->id)
+                    || ($demande->statut_demande === 'en_attente'
+                        && (int) $this->responsableAttendu($demande) === (int) $request->user()->agent_id);
+            })
+            ->map(function ($demande) use ($request) {
+                $decision = $demande->validations->where('responsable_id', $request->user()->id)->sortByDesc('id')->first();
+                $demande->setAttribute('statut_responsable', $decision?->decision ?? 'en_attente');
+                $demande->setAttribute('motif_decision_responsable', $decision?->commentaire);
+                return $demande;
             })
             ->values();
 
         return response()->json([
             'success' => true,
-            'message' => 'Demandes en attente récupérées avec succès.',
+            'message' => 'Demandes et historique récupérés avec succès.',
             'data' => $demandes,
         ], 200);
     }
@@ -239,7 +253,19 @@ class ValidationController extends Controller
                 'date_decision' => now(),
             ]);
 
+            $nomResponsable = trim($agentResponsable->prenom.' '.$agentResponsable->nom);
+            $this->notifier(
+                $request->user()->id, $demande->id,
+                'Votre validation de la demande #'.$demande->id.' a bien été enregistrée.',
+                'validation'
+            );
+
             if (! $validationFinale) {
+                $this->notifierDemandeur(
+                    $demande,
+                    'Votre demande a été validée par '.$nomResponsable.'. Elle attend la validation du responsable suivant.',
+                    'validation'
+                );
                 $this->notifier(
                     $prochainResponsable->id,
                     $demande->id,
@@ -288,9 +314,13 @@ class ValidationController extends Controller
                 }
             }
 
+            $attendSMC = $demande->mission?->type_transport === 'Véhicule de service';
             $this->notifierDemandeur(
                 $demande,
-                'Votre demande a été validée définitivement.'
+                'Votre demande a été validée par '.$nomResponsable.($attendSMC
+                    ? '. Elle est transmise au SMC pour affectation du véhicule.'
+                    : '. La validation hiérarchique est terminée.'),
+                'validation'
             );
 
             return response()->json([
@@ -314,6 +344,9 @@ class ValidationController extends Controller
             return $erreur;
         }
 
+        if (is_string($request->input('commentaire'))) {
+            $request->merge(['commentaire' => trim($request->input('commentaire'))]);
+        }
         $validated = $request->validate([
             'commentaire' => ['required', 'string', 'max:2000'],
         ]);
@@ -371,8 +404,13 @@ class ValidationController extends Controller
             // Informer le demandeur.
             $this->notifierDemandeur(
                 $demande,
-                'Votre demande a été refusée. Motif : '.
-                $validated['commentaire']
+                'Votre demande a été refusée par le responsable. Motif : '.$validated['commentaire'],
+                'refus'
+            );
+            $this->notifier(
+                $request->user()->id, $demande->id,
+                'Votre refus de la demande #'.$demande->id.' a bien été enregistré. Motif : '.$validated['commentaire'],
+                'refus'
             );
 
             return response()->json([

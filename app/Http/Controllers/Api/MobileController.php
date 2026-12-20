@@ -11,6 +11,7 @@ use App\Models\Vehicule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Str;
 
 class MobileController extends Controller
 {
@@ -65,7 +66,10 @@ class MobileController extends Controller
         $this->checkRole($request, 'SMC');
         $rows = Mission::with(['demande.agent:id,matricule,nom,prenom', 'vehicule'])
             ->where('type_transport', 'Véhicule de service')
-            ->whereRelation('demande', 'statut_demande', 'validee')->latest()->get();
+            ->where(function ($q) {
+                $q->whereRelation('demande', 'statut_demande', 'validee')
+                    ->orWhere('statut_affectation', 'refusee');
+            })->latest()->get();
 
         return response()->json(['success' => true, 'data' => $rows]);
     }
@@ -73,12 +77,15 @@ class MobileController extends Controller
     public function decision(Request $request)
     {
         $this->checkRole($request, 'SMC');
+        if (is_string($request->input('motif'))) {
+            $request->merge(['motif' => trim($request->input('motif'))]);
+        }
         $data = $request->validate([
             'ids' => ['required', 'array', 'min:1', 'max:100'],
             'ids.*' => ['required', 'integer', 'distinct'],
             'refus' => ['required', 'boolean'],
             'motif' => ['required_if:refus,true', 'nullable', 'string', 'max:2000'],
-            'vehicule_id' => ['required_if:refus,false', 'nullable', 'integer'],
+            'vehicule_id' => ['required_if:refus,false', 'nullable', 'integer', 'exists:vehicules,id'],
             'aller' => ['required_if:refus,false', 'nullable', 'date_format:Y-m-d'],
             'retour' => ['required_if:refus,false', 'nullable', 'date_format:Y-m-d', 'after_or_equal:aller'],
         ]);
@@ -88,35 +95,56 @@ class MobileController extends Controller
                 ->where('type_transport', 'Véhicule de service')->whereRelation('demande', 'statut_demande', 'validee')
                 ->orderBy('id')->lockForUpdate()->get();
             abort_unless($missions->count() === count($data['ids']), 422, 'Mission indisponible.');
+            $main = $missions->first();
+            $normaliser = fn ($ville) => Str::lower(trim($ville));
+            $groupeId = $missions->count() > 1 ? (string) Str::uuid() : null;
+            foreach ($missions as $mission) {
+                abort_if(
+                    $normaliser($mission->ville_depart) !== $normaliser($main->ville_depart)
+                    || $normaliser($mission->ville_destination) !== $normaliser($main->ville_destination)
+                    || $mission->date_aller->format('o-W') !== $main->date_aller->format('o-W'),
+                    422, 'Le regroupement exige le même trajet et la même semaine de départ.'
+                );
+            }
             if (! $data['refus']) {
                 $vehicle = Vehicule::lockForUpdate()->findOrFail($data['vehicule_id']);
                 abort_unless($vehicle->statut === 'disponible', 422, 'Véhicule indisponible.');
-                abort_if(Mission::where('vehicule_id', $vehicle->id)->where('affectation_debut', '<=', $data['retour'])->where('affectation_fin', '>=', $data['aller'])->exists(), 422, 'Véhicule déjà réservé.');
+                abort_if(Mission::where('vehicule_id', $vehicle->id)
+                    ->where('statut_affectation', 'affectee')
+                    ->whereRaw('COALESCE(affectation_debut, date_aller) <= ?', [$data['retour']])
+                    ->whereRaw('COALESCE(affectation_fin, date_retour, date_aller) >= ?', [$data['aller']])
+                    ->exists(), 422, 'Véhicule déjà réservé.');
                 $vehicle->update(['statut' => 'en_mission']);
             }
             foreach ($missions as $mission) {
+                $mission->groupe = $groupeId !== null;
+                $mission->groupe_id = $groupeId;
                 if ($data['refus']) {
                     $mission->statut_affectation = 'refusee';
                     $mission->motif_affectation = $data['motif'];
-                    $message = 'Affectation refusée. '.$data['motif'];
+                    $mission->demande->update(['statut_demande' => 'refusee', 'motif_refus' => $data['motif']]);
+                    $message = 'Votre mission a été refusée par le SMC. Motif : '.$data['motif'];
                 } else {
-                    abort_if($mission->ville_depart !== $missions->first()->ville_depart || $mission->ville_destination !== $missions->first()->ville_destination, 422, 'Trajets différents.');
                     abort_if($data['aller'] > $mission->date_aller->toDateString() || $data['retour'] < ($mission->date_retour ?? $mission->date_aller)->toDateString(), 422, 'La période doit couvrir toutes les missions.');
                     $mission->vehicule_id = $vehicle->id;
                     $mission->statut_affectation = 'affectee';
                     $mission->affectation_debut = $data['aller'];
                     $mission->affectation_fin = $data['retour'];
-                    $mission->groupe = $missions->count() > 1;
-                    $message = 'Véhicule affecté à votre mission. '.$vehicle->matricule;
+                    $message = 'Votre mission a été validée par le SMC. Véhicule affecté : '.$vehicle->matricule.' — '.$vehicle->marque
+                        .'. Départ : '.$data['aller'].', retour : '.$data['retour'].'.';
                 }
                 $mission->save();
-                $user = User::where('agent_id', $mission->demande->agent_id)->where('type_compte', 'personnel')->first();
-                if ($user) {
-                    Notification::create(['destinataire_id' => $user->id, 'demande_id' => $mission->demande_id, 'message' => $message]);
+                foreach (User::where('agent_id', $mission->demande->agent_id)->where('type_compte', 'personnel')->get() as $user) {
+                    Notification::create([
+                        'destinataire_id' => $user->id,
+                        'demande_id' => $mission->demande_id,
+                        'message' => $message,
+                        'type' => $data['refus'] ? 'refus' : 'validation',
+                    ]);
                 }
             }
 
-            return response()->json(['success' => true]);
+            return response()->json(['success' => true, 'groupe_id' => $groupeId]);
         });
     }
 }

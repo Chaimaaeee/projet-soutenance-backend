@@ -18,7 +18,7 @@ class DemandeController extends Controller
     {
         $manager = $demande->agent->responsable?->users()->where('type_compte', 'gestion')->whereIn('role', ['CHEF_SERVICE', 'CHEF_DIVISION', 'DIRECTEUR'])->first();
         if ($manager) {
-            $demande->notifications()->create(['destinataire_id' => $manager->id, 'message' => 'Une demande nécessite votre validation.']);
+            $demande->notifications()->create(['destinataire_id' => $manager->id, 'message' => 'Une demande nécessite votre validation.', 'type' => 'nouvelle_demande']);
         }
     }
 
@@ -271,6 +271,7 @@ class DemandeController extends Controller
         }
         $demande = Demande::with(['agent', 'mission.vehicule', 'conge', 'validations.responsable.agent'])
             ->where('agent_id', $request->user()->agent_id)->where('statut_demande', 'validee')->findOrFail($id);
+        abort_if($demande->mission?->type_transport === 'Véhicule de service' && $demande->mission->statut_affectation !== 'affectee', 422, 'La mission attend le traitement du SMC.');
         $pdf = new Dompdf;
         $pdf->loadHtml(view('demande-pdf', compact('demande'))->render(), 'UTF-8');
         $pdf->render();
