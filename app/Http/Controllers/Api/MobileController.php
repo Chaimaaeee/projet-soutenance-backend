@@ -90,7 +90,9 @@ class MobileController extends Controller
             'retour' => ['required_if:refus,false', 'nullable', 'date_format:Y-m-d', 'after_or_equal:aller'],
         ]);
 
-        return DB::transaction(function () use ($data) {
+        return DB::transaction(function () use ($data, $request) {
+            $agentSMC = $request->user()->agent;
+            $nomSMC = $agentSMC ? trim($agentSMC->prenom.' '.$agentSMC->nom).' (SMC)' : 'le SMC';
             $missions = Mission::whereKey($data['ids'])->where('statut_affectation', 'en_attente')
                 ->where('type_transport', 'Véhicule de service')->whereRelation('demande', 'statut_demande', 'validee')
                 ->orderBy('id')->lockForUpdate()->get();
@@ -123,15 +125,19 @@ class MobileController extends Controller
                     $mission->statut_affectation = 'refusee';
                     $mission->motif_affectation = $data['motif'];
                     $mission->demande->update(['statut_demande' => 'refusee', 'motif_refus' => $data['motif']]);
-                    $message = 'Votre mission a été refusée par le SMC. Motif : '.$data['motif'];
+                    $message = 'Votre mission a été refusée par '.$nomSMC.'. Motif : '.$data['motif'];
                 } else {
                     abort_if($data['aller'] > $mission->date_aller->toDateString() || $data['retour'] < ($mission->date_retour ?? $mission->date_aller)->toDateString(), 422, 'La période doit couvrir toutes les missions.');
                     $mission->vehicule_id = $vehicle->id;
                     $mission->statut_affectation = 'affectee';
                     $mission->affectation_debut = $data['aller'];
                     $mission->affectation_fin = $data['retour'];
-                    $message = 'Votre mission a été validée par le SMC. Véhicule affecté : '.$vehicle->matricule.' — '.$vehicle->marque
+                    $mission->demande->update(['statut_demande' => 'validee', 'motif_refus' => null]);
+                    $message = 'Votre mission a été validée par '.$nomSMC.'. Véhicule affecté : '.$vehicle->matricule.' — '.$vehicle->marque
                         .'. Départ : '.$data['aller'].', retour : '.$data['retour'].'.';
+                }
+                if ($groupeId !== null) {
+                    $message .= ' Traitement groupé de '.count($missions).' missions.';
                 }
                 $mission->save();
                 foreach (User::where('agent_id', $mission->demande->agent_id)->where('type_compte', 'personnel')->get() as $user) {
