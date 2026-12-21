@@ -24,8 +24,15 @@ class Demande extends Model
         return match ($mission->statut_affectation) {
             'affectee' => 'validee',
             'refusee' => 'refusee',
-            default => 'en_attente',
+            default => 'validee',
         };
+    }
+
+    public function libelleType(): string
+    {
+        return $this->type_demande === 'conge'
+            ? 'Congé'.($this->conge?->type_conge ? ' — '.$this->conge->type_conge : '')
+            : 'Mission';
     }
 
     protected $fillable = [

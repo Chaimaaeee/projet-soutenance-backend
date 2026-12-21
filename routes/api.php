@@ -114,6 +114,7 @@ Route::middleware('auth:sanctum')->group(function () {
         'index',
     ]);
 
+    Route::get('/demandes/remplacants', [DemandeController::class, 'remplacants']);
     Route::get('/demandes/{id}', [
         DemandeController::class,
         'show',

@@ -14,12 +14,36 @@ use Illuminate\Validation\Rule;
 
 class DemandeController extends Controller
 {
-    private function notifyManager(Demande $demande): void
+    private function notifyManager(Demande $demande, Request $request): void
     {
         $manager = $demande->agent->responsable?->users()->where('type_compte', 'gestion')->whereIn('role', ['CHEF_SERVICE', 'CHEF_DIVISION', 'DIRECTEUR'])->first();
-        if ($manager) {
-            $demande->notifications()->create(['destinataire_id' => $manager->id, 'message' => 'Une demande nécessite votre validation.', 'type' => 'nouvelle_demande']);
+        abort_unless($manager, 422, 'Aucun compte de gestion pour votre responsable direct. Contactez l’administration.');
+        $nom = trim($demande->agent->prenom.' '.$demande->agent->nom);
+        $type = $demande->libelleType();
+        $demande->notifications()->create([
+            'destinataire_id' => $manager->id,
+            'message' => $nom.' a soumis une demande : '.$type.'. Veuillez consulter la demande pour la traiter.',
+            'type' => 'nouvelle_demande',
+        ]);
+        $demande->notifications()->create([
+            'destinataire_id' => $request->user()->id,
+            'message' => 'Votre demande : '.$type.' a été envoyée à votre responsable. Elle est en attente de décision.',
+            'type' => 'soumission',
+        ]);
+    }
+
+    public function remplacants(Request $request)
+    {
+        if ($erreur = $this->verifierComptePersonnel($request)) {
+            return $erreur;
         }
+
+        return response()->json([
+            'success' => true,
+            'data' => Agent::whereKeyNot($request->user()->agent_id)
+                ->whereHas('users', fn ($q) => $q->where('type_compte', 'personnel'))
+                ->orderBy('nom')->orderBy('prenom')->get(['id', 'nom', 'prenom']),
+        ]);
     }
 
     // Vérifier que l'utilisateur possède un compte personnel.
@@ -163,7 +187,7 @@ class DemandeController extends Controller
             // Important : aucun jour n'est déduit ici.
             // La déduction sera effectuée après la validation finale.
 
-            $this->notifyManager($demande);
+            $this->notifyManager($demande, $request);
 
             return $demande->load($this->relationsDemande());
         });
@@ -225,7 +249,7 @@ class DemandeController extends Controller
                 'statut_affectation' => 'en_attente',
             ]);
 
-            $this->notifyManager($demande);
+            $this->notifyManager($demande, $request);
 
             return $demande->load($this->relationsDemande());
         });

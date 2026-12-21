@@ -43,7 +43,7 @@ class ValidationController extends Controller
         return null;
     }
 
-    // Déterminer le prochain responsable hiérarchique.
+    // Responsable direct; conserver le destinataire des anciens dossiers déjà transmis.
     private function responsableAttendu(Demande $demande)
     {
         $derniereValidation = $demande->validations
@@ -188,16 +188,11 @@ class ValidationController extends Controller
 
             $agentResponsable = $request->user()->agent;
 
-            // Le responsable suivant est le supérieur du responsable actuel.
-            $prochainAgentId = $agentResponsable->responsable_id;
-
-            // Si aucun supérieur n'existe, la validation est finale.
-            $validationFinale = ! $prochainAgentId;
-
-            // Vérifier le solde avant la validation finale d'un congé.
+            // La décision du responsable désigné est finale pour la validation hiérarchique.
+            // Vérifier le solde avant de valider un congé.
             $solde = null;
 
-            if ($validationFinale && $demande->type_demande === 'conge') {
+            if ($demande->type_demande === 'conge') {
                 $solde = Solde::where('agent_id', $demande->agent_id)
                     ->lockForUpdate()
                     ->first();
@@ -220,30 +215,6 @@ class ValidationController extends Controller
                 }
             }
 
-            if (! $validationFinale) {
-
-                // Chercher le compte de gestion du responsable suivant.
-                $prochainResponsable = User::where(
-                    'agent_id',
-                    $prochainAgentId
-                )
-                    ->where('type_compte', 'gestion')
-                    ->whereIn('role', [
-                        'CHEF_SERVICE',
-                        'CHEF_DIVISION',
-                        'DIRECTEUR',
-                    ])
-                    ->first();
-
-                if (! $prochainResponsable) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Le compte de gestion du responsable suivant est introuvable.',
-                    ], 422);
-                }
-
-            }
-
             // Enregistrer la décision du responsable.
             Validation::create([
                 'demande_id' => $demande->id,
@@ -253,33 +224,14 @@ class ValidationController extends Controller
                 'date_decision' => now(),
             ]);
 
-            $nomResponsable = trim($agentResponsable->prenom.' '.$agentResponsable->nom);
+            $nomResponsable = trim($agentResponsable->prenom.' '.$agentResponsable->nom).' ('.str_replace('_', ' ', $request->user()->role).')';
+            $type = $demande->libelleType();
+            $nomAgent = trim($demande->agent->prenom.' '.$demande->agent->nom);
             $this->notifier(
                 $request->user()->id, $demande->id,
-                'Votre validation de la demande #'.$demande->id.' a bien été enregistrée.',
+                'Votre validation : '.$type.' de '.$nomAgent.' a bien été enregistrée.',
                 'validation'
             );
-
-            if (! $validationFinale) {
-                $this->notifierDemandeur(
-                    $demande,
-                    'Votre demande a été validée par '.$nomResponsable.'. Elle attend la validation du responsable suivant.',
-                    'validation'
-                );
-                $this->notifier(
-                    $prochainResponsable->id,
-                    $demande->id,
-                    'Une demande nécessite votre validation.'
-                );
-
-                return response()->json([
-                    'success' => true,
-                    'message' => 'Demande acceptée et transmise au responsable suivant.',
-                    'data' => $demande->fresh([
-                        'validations.responsable.agent',
-                    ]),
-                ], 200);
-            }
 
             // La validation hiérarchique est terminée.
             $demande->statut_demande = 'validee';
@@ -309,7 +261,7 @@ class ValidationController extends Controller
                     $this->notifier(
                         $compteSMC->id,
                         $demande->id,
-                        'Une mission validée nécessite l affectation d un véhicule de service.'
+                        'La mission de '.$nomAgent.' a été validée par '.$nomResponsable.' et nécessite un véhicule de service.'
                     );
                 }
             }
@@ -317,7 +269,7 @@ class ValidationController extends Controller
             $attendSMC = $demande->mission?->type_transport === 'Véhicule de service';
             $this->notifierDemandeur(
                 $demande,
-                'Votre demande a été validée par '.$nomResponsable.($attendSMC
+                'Votre demande : '.$type.' a été validée par '.$nomResponsable.($attendSMC
                     ? '. Elle est transmise au SMC pour affectation du véhicule.'
                     : '. La validation hiérarchique est terminée.'),
                 'validation'
@@ -325,7 +277,7 @@ class ValidationController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Demande validée définitivement.',
+                'message' => $attendSMC ? 'Demande validée et transmise au SMC.' : 'Demande validée.',
                 'data' => $demande->fresh([
                     'conge',
                     'mission',
@@ -401,15 +353,18 @@ class ValidationController extends Controller
             $demande->motif_refus = $validated['commentaire'];
             $demande->save();
 
-            // Informer le demandeur.
+            // Informer le demandeur en précisant le responsable et le type.
+            $nomResponsable = trim($request->user()->agent->prenom.' '.$request->user()->agent->nom).' ('.str_replace('_', ' ', $request->user()->role).')';
+            $type = $demande->libelleType();
+            $nomAgent = trim($demande->agent->prenom.' '.$demande->agent->nom);
             $this->notifierDemandeur(
                 $demande,
-                'Votre demande a été refusée par le responsable. Motif : '.$validated['commentaire'],
+                'Votre demande : '.$type.' a été refusée par '.$nomResponsable.'. Motif : '.$validated['commentaire'],
                 'refus'
             );
             $this->notifier(
                 $request->user()->id, $demande->id,
-                'Votre refus de la demande #'.$demande->id.' a bien été enregistré. Motif : '.$validated['commentaire'],
+                'Votre refus : '.$type.' de '.$nomAgent.' a bien été enregistré. Motif : '.$validated['commentaire'],
                 'refus'
             );
 
