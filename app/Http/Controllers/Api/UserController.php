@@ -1,10 +1,11 @@
 <?php
+
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use App\Models\Agent;
 use App\Models\Solde;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -40,6 +41,7 @@ class UserController extends Controller
             'agent.division',
             'agent.service',
             'agent.solde',
+            'agent.responsable',
         ])->get();
 
         return response()->json([
@@ -176,7 +178,9 @@ class UserController extends Controller
             'service_id' => ['nullable', 'exists:services,id'],
 
             'telephone' => ['nullable', 'string', 'max:20'],
-            'situation' => ['nullable', 'string', 'max:255'],
+            'adresse' => ['nullable', 'string', 'max:255'],
+            'direction' => ['nullable', 'string', 'max:255'],
+            'situation' => ['nullable', Rule::in(['Titulaire', 'Stagiaire'])],
 
             'responsable_id' => [
                 'nullable',
@@ -256,13 +260,13 @@ class UserController extends Controller
         }
 
         // Vérifier que le service appartient à la division
-        if (!empty($validated['service_id'])) {
+        if (! empty($validated['service_id'])) {
             $serviceExiste = DB::table('services')
                 ->where('id', $validated['service_id'])
                 ->where('division_id', $validated['division_id'])
                 ->exists();
 
-            if (!$serviceExiste) {
+            if (! $serviceExiste) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Le service sélectionné ne correspond pas à la division.',
@@ -278,6 +282,8 @@ class UserController extends Controller
                 'nom' => $validated['nom'],
                 'prenom' => $validated['prenom'],
                 'telephone' => $validated['telephone'] ?? null,
+                'adresse' => $validated['adresse'] ?? null,
+                'direction' => $validated['direction'] ?? null,
                 'situation' => $validated['situation'] ?? null,
                 'division_id' => $validated['division_id'] ?? null,
                 'service_id' => $validated['service_id'] ?? null,
@@ -367,7 +373,9 @@ class UserController extends Controller
             ],
 
             'telephone' => ['nullable', 'string', 'max:20'],
-            'situation' => ['nullable', 'string', 'max:255'],
+            'adresse' => ['nullable', 'string', 'max:255'],
+            'direction' => ['nullable', 'string', 'max:255'],
+            'situation' => ['nullable', Rule::in(['Titulaire', 'Stagiaire'])],
 
             'responsable_id' => [
                 'nullable',
@@ -463,7 +471,7 @@ class UserController extends Controller
                 ->where('type_compte', $compte['type_compte'])
                 ->exists();
 
-            if (!$compteExiste && empty($compte['password'])) {
+            if (! $compteExiste && empty($compte['password'])) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Un mot de passe est obligatoire pour créer un nouveau compte.',
@@ -471,13 +479,13 @@ class UserController extends Controller
             }
         }
 
-        if (!empty($validated['service_id'])) {
+        if (! empty($validated['service_id'])) {
             $serviceExiste = DB::table('services')
                 ->where('id', $validated['service_id'])
                 ->where('division_id', $validated['division_id'])
                 ->exists();
 
-            if (!$serviceExiste) {
+            if (! $serviceExiste) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Le service sélectionné ne correspond pas à la division.',
@@ -492,6 +500,8 @@ class UserController extends Controller
                 'nom' => $validated['nom'],
                 'prenom' => $validated['prenom'],
                 'telephone' => $validated['telephone'] ?? null,
+                'adresse' => array_key_exists('adresse', $validated) ? $validated['adresse'] : $agent->adresse,
+                'direction' => array_key_exists('direction', $validated) ? $validated['direction'] : $agent->direction,
                 'situation' => $validated['situation'] ?? null,
                 'division_id' => $validated['division_id'] ?? null,
                 'service_id' => $validated['service_id'] ?? null,
@@ -508,7 +518,7 @@ class UserController extends Controller
                     $user->email = $compte['email'];
                     $user->role = $validated['role'];
 
-                    if (!empty($compte['password'])) {
+                    if (! empty($compte['password'])) {
                         $user->password = $compte['password'];
                     }
 
@@ -535,7 +545,7 @@ class UserController extends Controller
 
             if (
                 $possedeComptePersonnel &&
-                !$agent->solde()->exists()
+                ! $agent->solde()->exists()
             ) {
                 $soldeAnnuel = $validated['solde_annuel'];
 

@@ -1,5 +1,7 @@
 <?php
+
 namespace App\Http\Controllers\Api;
+
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -14,11 +16,11 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $user = User::with(['agent.division', 'agent.service'])
+        $user = User::with(['agent.solde', 'agent.division', 'agent.service'])
             ->where('email', $credentials['email'])
             ->first();
 
-        if (!$user || !Hash::check($credentials['password'], $user->password)) {
+        if (! $user || ! Hash::check($credentials['password'], $user->password)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Email ou mot de passe incorrect.',
@@ -35,6 +37,18 @@ class AuthController extends Controller
         ]);
     }
 
+    public function contact(Request $request)
+    {
+        abort_unless($request->user()->type_compte === 'personnel', 403);
+        $agent = $request->user()->agent;
+        $agent->update($request->validate([
+            'telephone' => ['present', 'nullable', 'string', 'max:30'],
+            'adresse' => ['present', 'nullable', 'string', 'max:255'],
+        ]));
+
+        return $this->me($request);
+    }
+
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();
@@ -48,7 +62,7 @@ class AuthController extends Controller
     public function me(Request $request)
     {
         $user = $request->user()->load([
-            'agent.division',
+            'agent.solde', 'agent.division',
             'agent.service',
         ]);
 

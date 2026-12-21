@@ -13,7 +13,7 @@ class Agent extends Model
         'matricule',
         'nom',
         'prenom',
-        'telephone',
+        'telephone', 'adresse', 'direction',
         'situation',
         'service_id',
         'division_id',

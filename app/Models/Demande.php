@@ -9,6 +9,32 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Demande extends Model
 {
+    protected $appends = ['statut_effectif'];
+
+    public function getStatutEffectifAttribute(): string
+    {
+        if ($this->statut_demande !== 'validee' || $this->type_demande !== 'mission') {
+            return $this->statut_demande;
+        }
+        $mission = $this->mission;
+        if ($mission?->type_transport !== 'Véhicule de service') {
+            return $this->statut_demande;
+        }
+
+        return match ($mission->statut_affectation) {
+            'affectee' => 'validee',
+            'refusee' => 'refusee',
+            default => 'validee',
+        };
+    }
+
+    public function libelleType(): string
+    {
+        return $this->type_demande === 'conge'
+            ? 'Congé'.($this->conge?->type_conge ? ' — '.$this->conge->type_conge : '')
+            : 'Mission';
+    }
+
     protected $fillable = [
         'agent_id',
         'type_demande',

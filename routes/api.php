@@ -1,25 +1,22 @@
-
 <?php
 
-use Illuminate\Support\Facades\Route;
-
 use App\Http\Controllers\Api\AuthController;
-use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\DemandeController;
 use App\Http\Controllers\Api\DivisionController;
+use App\Http\Controllers\Api\MissionController;
+use App\Http\Controllers\Api\MobileController;
+use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\ServiceController;
 use App\Http\Controllers\Api\SoldeController;
-use App\Http\Controllers\Api\DemandeController;
-use App\Http\Controllers\Api\MissionController;
+use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\ValidationController;
-use App\Http\Controllers\Api\NotificationController;
-
+use Illuminate\Support\Facades\Route;
 
 // ========================================
 // AUTHENTIFICATION
 // ========================================
 
 Route::post('/login', [AuthController::class, 'login']);
-
 
 // ========================================
 // ROUTES PROTÉGÉES PAR SANCTUM
@@ -31,9 +28,15 @@ Route::middleware('auth:sanctum')->group(function () {
     // AUTHENTIFICATION
     // ========================================
 
+    Route::get('/admin/demandes', [MobileController::class, 'demandes']);
+    Route::get('/smc/parc', [MobileController::class, 'parc']);
+    Route::post('/smc/parc', [MobileController::class, 'vehicle']);
+    Route::match(['put', 'delete'], '/smc/parc/{id}', [MobileController::class, 'vehicle'])->whereNumber('id');
+    Route::get('/smc/suivi', [MobileController::class, 'missions']);
+    Route::post('/smc/decision', [MobileController::class, 'decision']);
     Route::post('/logout', [AuthController::class, 'logout']);
+    Route::put('/me/contact', [AuthController::class, 'contact']);
     Route::get('/me', [AuthController::class, 'me']);
-
 
     // ========================================
     // GESTION DES UTILISATEURS
@@ -43,21 +46,20 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/users/responsables', [
         UserController::class,
-        'responsables'
+        'responsables',
     ]);
 
     Route::post('/users', [UserController::class, 'store']);
 
     Route::put('/users/{agent}', [
         UserController::class,
-        'update'
+        'update',
     ]);
 
     Route::delete('/users/{agent}', [
         UserController::class,
-        'destroy'
+        'destroy',
     ]);
-
 
     // ========================================
     // GESTION DES DIVISIONS
@@ -68,14 +70,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::put('/divisions/{division}', [
         DivisionController::class,
-        'update'
+        'update',
     ]);
 
     Route::delete('/divisions/{division}', [
         DivisionController::class,
-        'destroy'
+        'destroy',
     ]);
-
 
     // ========================================
     // GESTION DES SERVICES
@@ -86,14 +87,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::put('/services/{service}', [
         ServiceController::class,
-        'update'
+        'update',
     ]);
 
     Route::delete('/services/{service}', [
         ServiceController::class,
-        'destroy'
+        'destroy',
     ]);
-
 
     // ========================================
     // GESTION DES SOLDES DE CONGÉS
@@ -101,24 +101,24 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/soldes/{agentId}', [
         SoldeController::class,
-        'show'
+        'show',
     ]);
-
 
     // ========================================
     // GESTION DES DEMANDES PERSONNELLES
     // ========================================
 
+    Route::get('/demandes/{id}/pdf', [DemandeController::class, 'pdf'])->whereNumber('id');
     Route::get('/demandes', [
         DemandeController::class,
-        'index'
+        'index',
     ]);
 
+    Route::get('/demandes/remplacants', [DemandeController::class, 'remplacants']);
     Route::get('/demandes/{id}', [
         DemandeController::class,
-        'show'
+        'show',
     ]);
-
 
     // ========================================
     // CRÉATION DES DEMANDES
@@ -126,14 +126,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::post('/demandes/conge', [
         DemandeController::class,
-        'storeConge'
+        'storeConge',
     ]);
 
     Route::post('/demandes/mission', [
         DemandeController::class,
-        'storeMission'
+        'storeMission',
     ]);
-
 
     // ========================================
     // VALIDATION HIÉRARCHIQUE
@@ -142,21 +141,20 @@ Route::middleware('auth:sanctum')->group(function () {
     // Afficher les demandes en attente du responsable
     Route::get('/validations/demandes', [
         ValidationController::class,
-        'index'
+        'index',
     ]);
 
     // Accepter une demande
     Route::post('/validations/{id}/accepter', [
         ValidationController::class,
-        'accepter'
+        'accepter',
     ]);
 
     // Refuser une demande
     Route::post('/validations/{id}/refuser', [
         ValidationController::class,
-        'refuser'
+        'refuser',
     ]);
-
 
     // ========================================
     // GESTION DES MISSIONS - SMC
@@ -165,21 +163,20 @@ Route::middleware('auth:sanctum')->group(function () {
     // Afficher les missions validées nécessitant un véhicule
     Route::get('/smc/missions', [
         MissionController::class,
-        'index'
+        'index',
     ]);
 
     // Afficher les véhicules disponibles
     Route::get('/smc/vehicules', [
         MissionController::class,
-        'vehiculesDisponibles'
+        'vehiculesDisponibles',
     ]);
 
     // Affecter un véhicule à une mission
     Route::post('/smc/missions/{id}/affecter-vehicule', [
         MissionController::class,
-        'affecterVehicule'
+        'affecterVehicule',
     ]);
-
 
     // ========================================
     // GESTION DES NOTIFICATIONS
@@ -188,25 +185,25 @@ Route::middleware('auth:sanctum')->group(function () {
     // Afficher toutes les notifications
     Route::get('/notifications', [
         NotificationController::class,
-        'index'
+        'index',
     ]);
 
     // Afficher les notifications non lues
     Route::get('/notifications/non-lues', [
         NotificationController::class,
-        'nonLues'
+        'nonLues',
     ]);
 
     // Marquer une notification comme lue
     Route::put('/notifications/{id}/lue', [
         NotificationController::class,
-        'marquerCommeLue'
+        'marquerCommeLue',
     ]);
 
     // Marquer toutes les notifications comme lues
     Route::put('/notifications/tout-lu', [
         NotificationController::class,
-        'toutMarquerCommeLu'
+        'toutMarquerCommeLu',
     ]);
 
 });

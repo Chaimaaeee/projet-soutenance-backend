@@ -18,13 +18,21 @@ class Mission extends Model
         'type_transport',
         'statut_affectation',
         'vehicule_id',
+        'motif_affectation',
+        'affectation_debut',
+        'affectation_fin',
+        'groupe',
+        'groupe_id',
     ];
 
     protected function casts(): array
     {
         return [
-            'date_aller' => 'date',
-            'date_retour' => 'date',
+            'date_aller' => 'date:Y-m-d',
+            'date_retour' => 'date:Y-m-d',
+            'affectation_debut' => 'date:Y-m-d',
+            'affectation_fin' => 'date:Y-m-d',
+            'groupe' => 'boolean',
         ];
     }
 

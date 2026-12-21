@@ -11,6 +11,7 @@ class Notification extends Model
         'destinataire_id',
         'demande_id',
         'message',
+        'type',
         'date_envoi',
         'est_lue',
     ];
